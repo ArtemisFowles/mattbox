@@ -14,10 +14,11 @@ Numbers marked † are guesses to tune in playtests.
 |---|---|
 | Networking | PeerJS, star topology: every player connects only to the master |
 | Authority | The master's browser runs the whole game; clients only send inputs and draw what they're sent |
-| Joining | 4-letter room code, or a QR code/link containing it |
+| Setting | In person, around one laptop |
+| Main screen | The master is a laptop everyone can see. It shows only public information |
+| Joining | Each player uses their own phone, with a 4-letter room code, or a QR code/link containing it |
 | Server | None of our own: static hosting plus PeerJS's public signalling server |
-| Master plays too? | Yes. The master also gets a normal player screen |
-| Shared TV | Optional. Any device can join as a `display`; phones alone are enough |
+| Master plays too? | No. Whoever owns the laptop joins on their phone like everyone else |
 | Stack | TypeScript, Vite, Preact |
 
 ## 2. Game rules
@@ -80,20 +81,20 @@ If oxygen runs out mid-round, the game ends immediately. A final screen reveals 
 
 ```
  phone ──┐
- phone ──┼──► MASTER BROWSER ◄── display (optional TV)
+ phone ──┼──► MASTER LAPTOP
  phone ──┘     ├─ Engine: full state, timers, secrets
                ├─ PeerJS host
-               └─ Player view, via an in-memory "loopback" connection
+               └─ Main screen (public information only)
 ```
 
-The master's own player screen uses the same message interface as everyone else, just without
-PeerJS. That means one client UI, and a full game can be tested without a network.
+The room logic talks to phones through a small `Link` interface rather than PeerJS directly, so
+it can be tested with fake connections and no network.
 
 ```
 src/
   engine/    pure rules: reduce(state, event) -> state; viewFor(state, playerId)
-  net/       host.ts, client.ts, loopback.ts, protocol.ts
-  ui/        lobby, rooms, vote, results, display
+  net/       hostRoom.ts (no PeerJS), host.ts, client.ts, protocol.ts
+  ui/        main screen and phone screens
   content/   prompt packs (JSON)
 ```
 
@@ -117,20 +118,20 @@ the connection, never from the message, and the action must be legal in the curr
 
 | Client → master | Payload |
 |---|---|
-| `join` | name, `token` (random, kept in `localStorage` for rejoining), kind: player/display |
+| `join` | name, `token` (random, kept in `localStorage` for rejoining) |
 | `pick` | room, player IDs (captain only) |
 | `tamper` | target ID (mimics only) |
 | `answer` | text, choice, scale or drawing |
 | `pull` | accused IDs |
 | `vote` | yes/no |
 | `endDiscussion` | none (captain only) |
+| `leave` | none (lobby only) |
 | `ping` | none |
 
 | Master → client | Payload |
 |---|---|
-| `welcome` | player ID |
-| `view` | that player's complete current view, with a sequence number |
-| `error` | reason: room full, name taken, game started, version mismatch |
+| `view` | that player's complete current view, including their own player ID |
+| `error` | reason: room full, locked, name taken, game started, version mismatch, removed, replaced |
 | `pong` | none |
 
 The master sends a **complete view** after each change instead of incremental updates. It's small,
@@ -151,8 +152,9 @@ and never travel over the network.
 - A tampered crew member's view has exactly the same structure as an untampered one.
 - Real prompts and other players' answers are withheld until the reveal.
 
-**Known limit:** the master's browser holds every secret, so a master who opens developer tools
-can cheat. That is inherent in this design and acceptable among friends.
+**Known limit:** the laptop runs the game, so its memory holds every secret. Nothing shows them on
+screen, but someone could dig them out with the browser's developer tools. With the laptop in full
+view of the group, that isn't a practical concern.
 
 ### Disconnections
 
@@ -166,8 +168,7 @@ can cheat. That is inherent in this design and acceptable among friends.
 | Master refreshes | Restore state from `sessionStorage` and reclaim the same ID, retrying while it is still held |
 | Master closes the tab | Game over. No host migration in the first version |
 
-The master should use a laptop where possible. On phones, request a screen wake lock, because
-switching apps can suspend the whole game.
+The laptop and phones request a screen wake lock where supported (it needs HTTPS).
 
 ### Connectivity risk
 
@@ -193,18 +194,15 @@ first playtest and never repeat one within a session.
 
 ## 5. Build order
 
-1. **Connection:** create a room, join by code, lobby, rejoin. Test on real phones using mobile data.
+1. **Connection (done):** create a room, join by code, lobby, rejoin. Still to test on real phones.
 2. **Engine:** roles, rounds, tampering, voting and win conditions, with unit tests.
 3. **Playable version:** Comms and Control Room, with the full round and lever. **Playtest here.**
 4. **More rooms:** Sketch Bay and Ethics Board.
-5. **Polish:** TV display, sound, theme, more prompts.
+5. **Polish:** sound, theme, more prompts.
 
 **Tests that matter most:** `viewFor()` never leaks a secret in any phase; every win condition;
-one pull per player; a full simulated game over loopback; and a rejoin in every phase.
+one pull per player; a full simulated game over fake links; and a rejoin in every phase.
 
 ## 6. Open questions
 
-1. Does everyone play in the same room, or over a video call? Remote play works, but needs voice
-   chat elsewhere.
-2. Is the deep-sea theme right?
-3. Is a cheating master acceptable, as assumed above?
+1. Is the deep-sea theme right?
