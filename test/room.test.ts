@@ -27,11 +27,11 @@ describe('joining', () => {
     expect(room.join(state, token(9), ' \n ')).toEqual({ error: 'bad-name' });
     expect(room.join(state, token(9), ' PLAYER  0 ')).toEqual({ error: 'name-taken' });
     expect(room.join({ ...state, locked: true }, token(9), 'New')).toEqual({ error: 'locked' });
-    expect(room.join({ ...state, phase: 'playing' }, token(9), 'New')).toEqual({ error: 'started' });
+    expect(room.join(room.start(withPlayers(4), Math.random), token(9), 'New')).toEqual({ error: 'started' });
   });
 
   it('gives a returning token its seat back even when full, locked and started', () => {
-    const state = room.restore({ ...withPlayers(10), locked: true, phase: 'playing' });
+    const state = room.restore({ ...room.start(withPlayers(10), Math.random), locked: true });
     const result = room.join(state, token(3), 'ignored');
     if ('error' in result) throw new Error(result.error);
     expect(result.playerId).toBe('p4');
@@ -47,9 +47,10 @@ describe('joining', () => {
 
 describe('starting', () => {
   it('needs four players, all connected', () => {
-    expect(room.start(withPlayers(3)).phase).toBe('lobby');
-    expect(room.start(room.setConnected(withPlayers(4), 'p1', false)).phase).toBe('lobby');
-    expect(room.start(withPlayers(4)).phase).toBe('playing');
+    const start = (state: room.RoomState) => room.start(state, Math.random).game;
+    expect(start(withPlayers(3))).toBeNull();
+    expect(start(room.setConnected(withPlayers(4), 'p1', false))).toBeNull();
+    expect(start(withPlayers(4))).not.toBeNull();
   });
 });
 

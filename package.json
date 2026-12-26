@@ -9,7 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "test": "vitest run test",
-    "e2e": "node e2e/lobby.cjs"
+    "e2e": "node e2e/run.cjs"
   },
   "dependencies": {
     "peerjs": "^1.5.5",

@@ -39,13 +39,16 @@ Everyone knows how many mimics there are. Mimics know each other and share one p
 
 ### Round
 
-1. **Pick (30s†).** The captain, who rotates each round, chooses a room and who enters it.
-   On timeout the master picks at random.
+1. **Pick (45s†).** The captain, who rotates each round, chooses a room and who enters it.
+   The same room can't be used twice running. On timeout the laptop picks at random.
 2. **Seal (10s†).** Mimics may tamper with tested players. This phase *always* runs its full
    length and everyone sees the same "sealing doors" screen, so timing never reveals a tamper.
 3. **Test (45–75s†).** Tested players answer privately.
 4. **Reveal.** Answers appear one at a time, then the real crew prompt is shown.
 5. **Discuss (up to 60s†).** Talk, then the captain ends the round early or the timer does.
+
+During **Seal**, everyone's phone shows the same list of names to tap. For crew it only marks a
+private suspicion. Without it, anyone touching their phone would obviously be a mimic.
 
 **Tampering** swaps the prompt a player would have received. A crew member gets the mimic prompt
 and is *not* told; a mimic gets the crew prompt and can answer safely. One tamper per target.
@@ -56,7 +59,7 @@ and is *not* told; a mimic gets the crew prompt and can answer safely. One tampe
 |---|---|---|---|
 | Comms | A question | A similar but different question | Short text |
 | Sketch Bay | A drawing prompt | A related but different prompt | Drawing |
-| Control Room | A question and options | The options only | One choice |
+| Control Room | A question and options | A different question, same options | One choice |
 | Ethics Board | A statement | A different statement | Agree–disagree scale |
 
 A Bioscanner-style co-operative symbol room is left for later. It is the most complex room, and
@@ -66,7 +69,8 @@ I couldn't confirm how the original works.
 
 - Any player can pull the lever during **Pick** or **Discuss**. Each player gets **one pull per game**.
 - They accuse **exactly as many players as there are mimics**.
-- Oxygen pauses. Everyone *not* accused votes (20s†); no vote counts as "no".
+- Oxygen pauses. Everyone *not* accused votes (30s†). Silence counts as "no", but a player
+  whose phone has disconnected abstains.
 - The vote must be **unanimous**. If it fails, the pull is spent and play resumes.
 - If it passes, the game ends: crew win only if every accused player is a mimic.
 
@@ -95,7 +99,7 @@ src/
   engine/    pure rules: reduce(state, event) -> state; viewFor(state, playerId)
   net/       hostRoom.ts (no PeerJS), host.ts, client.ts, protocol.ts
   ui/        main screen and phone screens
-  content/   prompt packs (JSON)
+  content/   prompts
 ```
 
 `engine/` has no browser or PeerJS imports. Randomness and the current time are passed in, so
@@ -119,12 +123,13 @@ the connection, never from the message, and the action must be legal in the curr
 | Client → master | Payload |
 |---|---|
 | `join` | name, `token` (random, kept in `localStorage` for rejoining) |
-| `pick` | room, player IDs (captain only) |
-| `tamper` | target ID (mimics only) |
-| `answer` | text, choice, scale or drawing |
-| `pull` | accused IDs |
-| `vote` | yes/no |
-| `endDiscussion` | none (captain only) |
+| `action: ready` | none (role seen) |
+| `action: pick` | room, player IDs (captain only) |
+| `action: tamper` | target ID (mimics only) |
+| `action: answer` | text, choice, scale or drawing |
+| `action: pull` | accused IDs |
+| `action: vote` | yes/no |
+| `action: endDiscussion` | none (captain only) |
 | `leave` | none (lobby only) |
 | `ping` | none |
 
@@ -140,9 +145,11 @@ and never travel over the network.
 
 - **Drawings:** PeerJS's JSON mode rejects messages over 16,300 bytes, while its default binary
   mode splits large messages automatically. Use the default, send simplified strokes rather than
-  images, and cap a drawing at 30 KB†. Send drawings once by ID, not inside every view.
-- **Timers:** send milliseconds *remaining*, because device clocks differ. The master stores
-  deadlines, not tick counts, since browsers slow timers in background tabs.
+  images, and cap their size. Answers
+  are shown only on the laptop, so they are never sent back out to phones.
+- **Timers:** send milliseconds *remaining*, because device clocks differ. The master
+  measures elapsed time between ticks. Pausing just stops the clocks, and a refreshed laptop comes
+  back paused.
 
 ### Keeping secrets
 
@@ -162,8 +169,8 @@ view of the group, that isn't a practical concern.
 |---|---|
 | Phone locks or drops | Client retries with backoff and rejoins by `token`; the master sends a fresh view |
 | Tested player is gone | Their answer becomes "no signal" on timeout |
-| Voter is gone | Wait up to 30s† for them, then the vote fails and the pull is refunded |
-| Player leaves for good | Master can remove them. Removing a mimic ends the game with no winner |
+| Voter is gone | They abstain when the vote times out |
+| Player leaves for good | The game carries on around them. Players can only be removed in the lobby |
 | Signalling server drops | Existing games continue; the master calls `peer.reconnect()` so people can rejoin |
 | Master refreshes | Restore state from `sessionStorage` and reclaim the same ID, retrying while it is still held |
 | Master closes the tab | Game over. No host migration in the first version |
@@ -179,25 +186,22 @@ touching the game.
 
 ## 4. Content
 
-```json
-{
-  "id": "comms-001",
-  "room": "comms",
-  "crew": "What's something you'd hate to find in your bed?",
-  "mimic": "What's something you'd hate to find in your soup?"
-}
+Prompts live in `src/content/prompts.ts`, one crew/mimic pair per line:
+
+```ts
+["What's a terrible name for a baby?", "What's a terrible name for a dog?"],
 ```
 
 The mimic prompt must read as a natural question by itself, or a tampered crew member will notice.
-Answers should overlap enough to be arguable but not interchangeable. Aim for 20 per room for the
-first playtest and never repeat one within a session.
+Answers should overlap enough to be arguable but not interchangeable. There are 16 per room, and none
+repeats until its room has run out.
 
 ## 5. Build order
 
 1. **Connection (done):** create a room, join by code, lobby, rejoin. Still to test on real phones.
-2. **Engine:** roles, rounds, tampering, voting and win conditions, with unit tests.
-3. **Playable version:** Comms and Control Room, with the full round and lever. **Playtest here.**
-4. **More rooms:** Sketch Bay and Ethics Board.
+2. **Engine (done):** roles, rounds, tampering, voting and win conditions, with unit tests.
+3. **Playable version (done):** all four rooms, with the full round and lever.
+4. **Playtest:** tune the timings and prompts marked above. **We are here.**
 5. **Polish:** sound, theme, more prompts.
 
 **Tests that matter most:** `viewFor()` never leaks a secret in any phase; every win condition;

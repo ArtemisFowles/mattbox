@@ -1,4 +1,5 @@
 import Peer, { type DataConnection } from 'peerjs';
+import type { Action } from '../engine/game';
 import type { PlayerView } from '../engine/room';
 import { hostPeerId, randomToken } from './code';
 import { peerOptions } from './peerConfig';
@@ -65,6 +66,11 @@ export class Client {
     document.addEventListener('visibilitychange', this.wake);
     window.addEventListener('online', this.wake);
     this.connect();
+  }
+
+  /** Lost if we're offline, so screens wait for the next view to confirm it. */
+  act(action: Action): void {
+    this.send({ v: PROTOCOL_VERSION, type: 'action', action });
   }
 
   /** Gives up the seat (in the lobby) and disconnects. */

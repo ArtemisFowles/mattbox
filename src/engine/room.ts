@@ -1,3 +1,5 @@
+import { newGame, privateGame, publicGame, type Game, type PrivateGame, type PublicGame, type Rng } from './game';
+
 /** Pure room state: no browser, timers or networking in here. */
 
 export const MIN_PLAYERS = 4;
@@ -16,7 +18,10 @@ export interface Player {
 
 export interface RoomState {
   code: string;
-  phase: 'lobby' | 'playing';
+  /** Null while in the lobby. */
+  game: Game | null;
+  /** Kept between games so prompts don't repeat all evening. */
+  usedPrompts: string[];
   locked: boolean;
   nextId: number;
   players: Player[];
@@ -34,13 +39,15 @@ export interface PublicPlayer {
 /** Everything one player's phone is allowed to know. */
 export interface PlayerView {
   code: string;
-  phase: RoomState['phase'];
   you: string;
   players: PublicPlayer[];
+  game: PublicGame | null;
+  /** This player's secrets. */
+  me: PrivateGame | null;
 }
 
 export function createRoom(code: string): RoomState {
-  return { code, phase: 'lobby', locked: false, nextId: 1, players: [] };
+  return { code, game: null, usedPrompts: [], locked: false, nextId: 1, players: [] };
 }
 
 export function cleanName(raw: string): string {
@@ -59,7 +66,7 @@ export function join(
     return { state: setConnected(state, returning.id, true), playerId: returning.id };
   }
 
-  if (state.phase !== 'lobby') return { error: 'started' };
+  if (state.game) return { error: 'started' };
   if (state.locked) return { error: 'locked' };
   if (state.players.length >= MAX_PLAYERS) return { error: 'full' };
   const name = cleanName(rawName);
@@ -96,21 +103,24 @@ export function startBlocker(state: RoomState): StartBlocker | null {
   return null;
 }
 
-export function start(state: RoomState): RoomState {
-  if (state.phase !== 'lobby' || startBlocker(state)) return state;
-  return { ...state, phase: 'playing' };
+/** Starts from the lobby, or straight after a finished game. */
+export function start(state: RoomState, rng: Rng): RoomState {
+  if ((state.game && state.game.phase.kind !== 'over') || startBlocker(state)) return state;
+  return { ...state, game: newGame(state, rng) };
 }
 
-/** A reloaded host has no connections yet, so everyone starts as disconnected. */
+/** A reloaded host has no connections yet, so everyone is disconnected and the game is paused. */
 export function restore(state: RoomState): RoomState {
-  return { ...state, players: state.players.map((p) => ({ ...p, connected: false })) };
+  const game = state.game && { ...state.game, paused: state.game.phase.kind !== 'over' };
+  return { ...state, game, players: state.players.map((p) => ({ ...p, connected: false })) };
 }
 
 /** The only way state reaches a phone. Lists fields explicitly so secrets can't slip in. */
 export function viewFor(state: RoomState, playerId: string): PlayerView {
   return {
     code: state.code,
-    phase: state.phase,
+    game: state.game && publicGame(state.game),
+    me: state.game && privateGame(state.game, playerId),
     you: playerId,
     players: state.players.map(({ id, name, color, connected }) => ({
       id,

@@ -3,6 +3,7 @@ import { renderSVG } from 'uqr';
 import { MAX_PLAYERS, MIN_PLAYERS, startBlocker, type RoomState } from '../engine/room';
 import { Host } from '../net/host';
 import { useRerender, useWakeLock } from './hooks';
+import { MainGame } from './MainGame';
 
 export function HostScreen({ onExit }: { onExit: () => void }) {
   const rerender = useRerender();
@@ -32,8 +33,8 @@ export function HostScreen({ onExit }: { onExit: () => void }) {
           Can't reach the connection server, retrying. Connected players are fine, but nobody new can join.
         </p>
       )}
-      {state.phase === 'lobby' ? <Lobby host={host} state={state} /> : <Playing host={host} state={state} />}
-      <button class="quiet" onClick={end}>End room</button>
+      {state.game ? <MainGame room={host.room} state={state} /> : <Lobby host={host} state={state} />}
+      {!state.game && <button class="quiet" onClick={end}>End room</button>}
     </main>
   );
 }
@@ -77,25 +78,14 @@ function Lobby({ host, state }: { host: Host; state: RoomState }) {
   );
 }
 
-function Playing({ host, state }: { host: Host; state: RoomState }) {
-  return (
-    <>
-      <h1>The hatch is sealed</h1>
-      <p>The game itself comes next. Phones can still drop out and rejoin room <b>{state.code}</b>.</p>
-      <PlayerList state={state} />
-      <button onClick={() => host.room.backToLobby()}>Back to lobby</button>
-    </>
-  );
-}
-
-function PlayerList({ state, onRemove }: { state: RoomState; onRemove?: (id: string) => void }) {
+function PlayerList({ state, onRemove }: { state: RoomState; onRemove: (id: string) => void }) {
   return (
     <ul class="players">
       {state.players.map((p) => (
         <li key={p.id} class={p.connected ? '' : 'away'} data-color={p.color}>
           <span class="name">{p.name}</span>
           {!p.connected && <span class="tag">Reconnecting…</span>}
-          {onRemove && <button class="remove" aria-label={`Remove ${p.name}`} onClick={() => onRemove(p.id)}>×</button>}
+          <button class="remove" aria-label={`Remove ${p.name}`} onClick={() => onRemove(p.id)}>×</button>
         </li>
       ))}
     </ul>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { Client, type ClientStatus, type Seat } from '../net/client';
 import { useRerender, useWakeLock } from './hooks';
+import { PhoneGame } from './PhoneGame';
 
 type FailReason = Extract<ClientStatus, { kind: 'failed' }>['reason'];
 
@@ -55,16 +56,18 @@ export function PlayerScreen({ seat, resuming, onExit }: Props) {
   return (
     <main class="player">
       {status.kind === 'reconnecting' && <p class="banner" role="status">Connection lost. Reconnecting…</p>}
-      <p class="hint">Room {view.code}</p>
-      <div class="badge" data-color={me?.color}>{me?.name}</div>
-      {view.phase === 'lobby' ? (
+      <header class="who">
+        <span class="badge" data-color={me?.color}>{me?.name}</span>
+        <span class="hint">Room {view.code}</span>
+      </header>
+      {view.game ? (
+        <PhoneGame view={view} act={(action) => client.act(action)} online={status.kind === 'connected'} />
+      ) : (
         <>
           <p class="big">You're aboard</p>
           <p>Waiting for the game to start. {view.players.length} in the room.</p>
           <button onClick={leave}>Leave</button>
         </>
-      ) : (
-        <p class="big">The hatch is sealed</p>
       )}
     </main>
   );

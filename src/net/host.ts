@@ -4,8 +4,11 @@ import { hostPeerId, randomCode, randomToken } from './code';
 import { HostRoom, type Link } from './hostRoom';
 import { peerOptions } from './peerConfig';
 
-const STORAGE_KEY = 'mattbox:host';
-const SWEEP_MS = 1_000;
+const STORAGE_KEY = 'mattbox:host:2';
+const TICK_MS = 250;
+const SAVE_MS = 1_000;
+/** If the laptop slept, the game clocks lose at most this much. */
+const MAX_TICK_MS = 2_000;
 const RETRY_MS = 2_000;
 const OPEN_LIMIT_MS = 5_000;
 
@@ -40,7 +43,9 @@ export class Host {
   private codeIsOurs: boolean;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private openLimit: ReturnType<typeof setTimeout> | undefined;
-  private sweeper: ReturnType<typeof setInterval>;
+  private ticker: ReturnType<typeof setInterval>;
+  private lastTick = Date.now();
+  private lastSave = 0;
   private stopped = false;
 
   constructor(private onChange: () => void) {
@@ -50,7 +55,7 @@ export class Host {
     this.room = new HostRoom(saved ? restore(saved.state) : createRoom(randomCode()), () =>
       this.changed(),
     );
-    this.sweeper = setInterval(() => this.room.sweep(), SWEEP_MS);
+    this.ticker = setInterval(() => this.tick(), TICK_MS);
     this.connect();
   }
 
@@ -59,12 +64,21 @@ export class Host {
     this.stopped = true;
     clearTimeout(this.retry);
     clearTimeout(this.openLimit);
-    clearInterval(this.sweeper);
+    clearInterval(this.ticker);
     sessionStorage.removeItem(STORAGE_KEY);
-    for (const player of [...this.room.state.players]) this.room.remove(player.id);
+    this.room.closeAll();
     // Give the goodbye messages a moment to go out.
     const peer = this.peer;
     setTimeout(() => peer?.destroy(), 500);
+  }
+
+  private tick(): void {
+    const now = Date.now();
+    const elapsed = Math.min(now - this.lastTick, MAX_TICK_MS);
+    this.lastTick = now;
+    this.room.sweep();
+    this.room.tick(elapsed);
+    if (now - this.lastSave >= SAVE_MS) this.save();
   }
 
   private connect(): void {
@@ -146,10 +160,14 @@ export class Host {
 
   private changed(): void {
     if (this.stopped) return;
-    if (this.codeIsOurs) {
-      const saved: SavedHost = { peerToken: this.peerToken, state: this.room.state };
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
-    }
+    this.save();
     this.onChange();
+  }
+
+  private save(): void {
+    if (!this.codeIsOurs) return;
+    this.lastSave = Date.now();
+    const saved: SavedHost = { peerToken: this.peerToken, state: this.room.state };
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
   }
 }

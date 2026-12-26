@@ -1,3 +1,4 @@
+import { act, setPaused, tick, type Rng } from '../engine/game';
 import * as room from '../engine/room';
 import type { RoomState } from '../engine/room';
 import {
@@ -28,6 +29,7 @@ export class HostRoom {
     public state: RoomState,
     private onChange: (state: RoomState) => void,
     private now: () => number = Date.now,
+    private rng: Rng = Math.random,
   ) {}
 
   opened(link: Link): void {
@@ -47,7 +49,10 @@ export class HostRoom {
       case 'join':
         return this.join(link, info, message.token, message.name);
       case 'leave':
-        if (info.playerId && this.state.phase === 'lobby') this.remove(info.playerId);
+        if (info.playerId && !this.state.game) this.remove(info.playerId);
+        return;
+      case 'action':
+        if (info.playerId) this.change(act(this.state, info.playerId, message.action, this.rng));
         return;
     }
   }
@@ -80,11 +85,27 @@ export class HostRoom {
   }
 
   start(): void {
-    this.update(room.start(this.state));
+    this.change(room.start(this.state, this.rng));
+  }
+
+  setPaused(paused: boolean): void {
+    this.change(setPaused(this.state, paused));
+  }
+
+  /** Moves the game clocks on. Phones count down by themselves, so they only hear real changes. */
+  tick(elapsedMs: number): void {
+    const next = tick(this.state, elapsedMs, this.rng);
+    if (next.game?.rev === this.state.game?.rev) this.state = next;
+    else this.update(next);
+  }
+
+  /** Tells every phone the room is gone. */
+  closeAll(): void {
+    for (const link of [...this.links.keys()]) this.reject(link, 'removed');
   }
 
   backToLobby(): void {
-    this.update({ ...this.state, phase: 'lobby' });
+    this.update({ ...this.state, game: null });
   }
 
   private join(link: Link, info: LinkInfo, token: string, name: string): void {
@@ -109,6 +130,11 @@ export class HostRoom {
   private linkOf(playerId: string): Link | undefined {
     for (const [link, info] of this.links) if (info.playerId === playerId) return link;
     return undefined;
+  }
+
+  /** Like update, but does nothing if the move was refused. */
+  private change(state: RoomState): void {
+    if (state !== this.state) this.update(state);
   }
 
   private update(state: RoomState): void {
