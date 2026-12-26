@@ -1,6 +1,6 @@
-# Mattbox: game design draft
+# Flood the Lock: design
 
-**Working title:** *Flood the Lock*. A hidden-role party game for 4–10 players, inspired by
+**Working title:** *Flood the Lock*. A hidden-role party game for 4–12 players, inspired by
 Jackbox's *Push the Button*. The theme, names, prompts and art are our own.
 
 **Premise:** a deep-sea research station. Some of the **crew** have been replaced by **mimics**.
@@ -19,7 +19,7 @@ Numbers marked † are guesses to tune in playtests.
 | Joining | Each player uses their own phone, with a 4-letter room code, or a QR code/link containing it |
 | Server | None of our own: static hosting plus PeerJS's public signalling server |
 | Master plays too? | No. Whoever owns the laptop joins on their phone like everyone else |
-| Stack | TypeScript, Vite, Preact |
+| Stack | Vite. The party is plain JavaScript; this game is TypeScript with Preact |
 
 ## 2. Game rules
 
@@ -34,6 +34,7 @@ Numbers marked † are guesses to tune in playtests.
 | 8 | 3 | 6 | 3 | 19 min |
 | 9 | 3 | 6 | 4 | 20 min |
 | 10 | 3 | 6 | 4 | 20 min |
+| 11–12 | 4 | 8 | 4 | 22 min |
 
 Everyone knows how many mimics there are. Mimics know each other and share one pool of tampers.
 
@@ -81,79 +82,33 @@ can vote yes, but they still have to convince every other crew member.
 **Mimics win** if a passed accusation includes any crew, oxygen runs out, or every pull is spent.
 If oxygen runs out mid-round, the game ends immediately. A final screen reveals roles and every tamper.
 
-## 3. Architecture
-
-```
- phone ──┐
- phone ──┼──► MASTER LAPTOP
- phone ──┘     ├─ Engine: full state, timers, secrets
-               ├─ PeerJS host
-               └─ Main screen (public information only)
-```
-
-The room logic talks to phones through a small `Link` interface rather than PeerJS directly, so
-it can be tested with fake connections and no network.
+## 3. How it fits into Game Night
 
 ```
 src/
-  engine/    pure rules: reduce(state, event) -> state; viewFor(state, playerId)
-  net/       hostRoom.ts (no PeerJS), host.ts, client.ts, protocol.ts
-  ui/        main screen and phone screens
-  content/   prompts
+  host.js, player.js   the laptop and the phones, shared by every game
+  seats.js, net.ts     who may join, and the PeerJS settings
+  games/flood/
+    engine.ts          the rules, with no browser or network code
+    actions.ts         checks what phones send
+    index.tsx          runs the engine inside the party's host
+    Screen.tsx         the laptop's view
+    Phone.tsx          the phone's view
 ```
 
-`engine/` has no browser or PeerJS imports. Randomness and the current time are passed in, so
-tests are repeatable.
+The party's Timers setting runs the engine's clocks faster or slower, and Length scales the oxygen. Winners get 1000
+points, so games can be mixed in one evening.
 
-### Room codes
+### Joining
 
-- Four letters from `BCDFGHJKLMNPQRSTVWXZ`: no vowels, so no accidental words; 160,000 codes.
-- Code `KXQT` becomes PeerJS ID `mattbox-v1-KXQT`. The prefix avoids clashes with other apps on
-  the public server, and `v1` separates incompatible versions.
-- **Create:** the master calls `new Peer('mattbox-v1-' + code)`. On an `unavailable-id` error,
-  generate another code and retry.
-- **Join:** the client creates a `Peer` with a random ID and connects to the master's ID. A
-  `peer-unavailable` error shows "Room not found".
-
-### Protocol
-
-Every message is `{ v: 1, type, ... }`. The master validates every input: the sender comes from
-the connection, never from the message, and the action must be legal in the current phase.
-
-| Client → master | Payload |
-|---|---|
-| `join` | name, `token` (random, kept in `localStorage` for rejoining) |
-| `action: ready` | none (role seen) |
-| `action: pick` | room, player IDs (captain only) |
-| `action: tamper` | target ID (mimics only) |
-| `action: answer` | text, choice, scale or drawing |
-| `action: pull` | accused IDs |
-| `action: vote` | yes/no |
-| `action: endDiscussion` | none (captain only) |
-| `leave` | none (lobby only) |
-| `ping` | none |
-
-| Master → client | Payload |
-|---|---|
-| `view` | that player's complete current view, including their own player ID |
-| `error` | reason: room full, locked, name taken, game started, version mismatch, removed, replaced |
-| `pong` | none |
-
-The master sends a **complete view** after each change instead of incremental updates. It's small,
-and it makes reconnecting trivial. Lobby controls (start, kick, lock room) belong to the master
-and never travel over the network.
-
-- **Drawings:** PeerJS's JSON mode rejects messages over 16,300 bytes, while its default binary
-  mode splits large messages automatically. Use the default, send simplified strokes rather than
-  images, and cap their size. Answers
-  are shown only on the laptop, so they are never sent back out to phones.
-- **Timers:** send milliseconds *remaining*, because device clocks differ. The master
-  measures elapsed time between ticks. Pausing just stops the clocks, and a refreshed laptop comes
-  back paused.
+- Code `KXQT` becomes PeerJS ID `mattbox-v2-KXQT`. If it is taken, the laptop picks another.
+- Each phone keeps a secret token that proves its seat. Other phones only ever see public ids like `p3`, so nobody can
+  take over a seat with what their own phone was sent.
+- The laptop saves the game every second. After a refresh it waits for the phones, then carries on.
 
 ### Keeping secrets
 
-`viewFor()` is the only way state leaves the engine. It must follow these rules:
+Phones are sent `publicGame()` plus their own `privateGame()`, and nothing else. These must follow some rules:
 
 - Only mimics receive roles, tamper counts or tamper targets before the game ends.
 - A tampered crew member's view has exactly the same structure as an untampered one.
@@ -167,26 +122,23 @@ view of the group, that isn't a practical concern.
 
 | Event | Handling |
 |---|---|
-| Phone locks or drops | Client retries with backoff and rejoins by `token`; the master sends a fresh view |
-| Tested player is gone | Their answer becomes "no signal" on timeout |
+| Phone locks, drops or refreshes | It reconnects by itself and gets its seat back |
+| Tested player is gone | Their answer becomes "No signal" on timeout |
 | Voter is gone | They abstain when the vote times out |
-| Player leaves for good | The game carries on around them. Players can only be removed in the lobby |
-| Signalling server drops | Existing games continue; the master calls `peer.reconnect()` so people can rejoin |
-| Master refreshes | Restore state from `sessionStorage` and reclaim the same ID, retrying while it is still held |
-| Master closes the tab | Game over. No host migration in the first version |
-
-The laptop and phones request a screen wake lock where supported (it needs HTTPS).
+| Signalling server drops | The game carries on; nobody new can join until it is back |
+| Laptop refreshes | The same round continues |
+| Laptop closes the tab | Game over |
 
 ### Connectivity risk
 
 PeerJS uses its public signalling server and default STUN/TURN settings. These are shared services
-we don't control, so some mobile or office networks may fail to connect. Keep the PeerJS
-configuration in one file so we can switch to our own PeerServer and TURN service without
+we don't control, so some mobile or office networks may fail to connect. The PeerJS
+settings are in `src/net.ts`, so we can switch to our own PeerServer and TURN service without
 touching the game.
 
 ## 4. Content
 
-Prompts live in `src/content/prompts.ts`, one crew/mimic pair per line:
+Prompts live in `src/games/flood/prompts.ts`, one crew/mimic pair per line:
 
 ```ts
 ["What's a terrible name for a baby?", "What's a terrible name for a dog?"],
@@ -196,17 +148,7 @@ The mimic prompt must read as a natural question by itself, or a tampered crew m
 Answers should overlap enough to be arguable but not interchangeable. There are 16 per room, and none
 repeats until its room has run out.
 
-## 5. Build order
+## 5. Next: playtest
 
-1. **Connection (done):** create a room, join by code, lobby, rejoin. Still to test on real phones.
-2. **Engine (done):** roles, rounds, tampering, voting and win conditions, with unit tests.
-3. **Playable version (done):** all four rooms, with the full round and lever.
-4. **Playtest:** tune the timings and prompts marked above. **We are here.**
-5. **Polish:** sound, theme, more prompts.
-
-**Tests that matter most:** `viewFor()` never leaks a secret in any phase; every win condition;
-one pull per player; a full simulated game over fake links; and a rejoin in every phase.
-
-## 6. Open questions
-
-1. Is the deep-sea theme right?
+Things to tune: every number marked †, and whether mimics are caught too easily or never. A co-operative symbol room,
+like the original's Bioscanner, is left for later.

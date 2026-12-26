@@ -6,7 +6,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
 const temp = mkdtempSync(join(tmpdir(), 'mattbox-e2e-'));
-const tests = ['lobby', 'game'].map((name, i) => ({
+const tests = ['rooms', 'flood', 'games'].map((name, i) => ({
   name,
   dist: join(temp, name),
   appPort: String(5198 + i),
@@ -16,7 +16,7 @@ const tests = ['lobby', 'game'].map((name, i) => ({
 // One at a time: Vite refuses to run twice at once in the same project.
 for (const { dist, peerPort } of tests) {
   execFileSync(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--outDir', dist, '--emptyOutDir', '--logLevel', 'error'], {
-    env: { ...process.env, VITE_PEER_HOST: '127.0.0.1', VITE_PEER_PORT: peerPort, VITE_PEER_SECURE: 'false' },
+    env: { ...process.env, E2E: '1', VITE_PEER_HOST: '127.0.0.1', VITE_PEER_PORT: peerPort, VITE_PEER_SECURE: 'false' },
     stdio: 'inherit',
   });
 }

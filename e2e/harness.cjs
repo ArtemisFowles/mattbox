@@ -10,9 +10,9 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 function serve(folder, port) {
   createServer(async (req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
-    const file = join(folder, path === '/' ? 'index.html' : path);
+    const file = path === '/' ? 'index.html' : path;
     try {
-      const body = await readFile(file);
+      const body = await readFile(join(folder, file)).catch(() => readFile(join('public', file)));
       res.setHeader('content-type', TYPES[extname(file)] ?? 'application/octet-stream');
       res.end(body);
     } catch {
@@ -21,7 +21,7 @@ function serve(folder, port) {
   }).listen(port, '127.0.0.1');
 }
 
-async function withTable(test) {
+async function withTable(test, { query = '' } = {}) {
   const { E2E_DIST: dist, E2E_APP_PORT: appPort, E2E_PEER_PORT: peerPort } = process.env;
   const app = `http://127.0.0.1:${appPort}/`;
   const children = [];
@@ -44,7 +44,6 @@ async function withTable(test) {
     await waitFor(`http://127.0.0.1:${peerPort}/`);
     return child;
   };
-  const watch = (page) => page.on('pageerror', (e) => errors.push(e));
 
   try {
     const peerServer = await startPeerServer();
@@ -52,23 +51,32 @@ async function withTable(test) {
     await waitFor(app);
     browser = await chromium.launch();
 
-    const host = await (await browser.newContext({ viewport: { width: 1366, height: 768 } })).newPage();
-    watch(host);
-    await host.goto(app);
-    await host.getByText('Host a game').click();
-    const code = await host.getByTestId('code').innerText();
+    // No voice: it is a 63 MB download, and nobody is listening.
+    const open = async (options) => {
+      const context = await browser.newContext(options);
+      await context.addInitScript(() => { if (location.protocol === 'http:') localStorage.setItem('gn-voice', '"off"'); });
+      await context.route(/\.onnx$|fonts\.googleapis/, (route) => route.abort());
+      context.setDefaultTimeout(12_000);
+      const page = await context.newPage();
+      page.on('pageerror', (e) => errors.push(e));
+      return page;
+    };
+    const host = await open({ viewport: { width: 1366, height: 768 } });
+    await host.goto(`${app}${query}`);
+    await host.getByRole('button', { name: 'Start a room' }).click();
+    await host.locator('.qr svg').waitFor();
+    const code = await host.locator('.roomcode').innerText();
 
     const shot = (page, name) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
-    const joinAs = async (name, { typed = false, roomCode = code } = {}) => {
-      const page = await (await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined })).newPage();
-      watch(page);
-      await page.goto(typed ? app : `${app}?room=${roomCode}`);
-      if (typed) await page.getByLabel('Room code').fill(roomCode.toLowerCase());
+    const joinAs = async (name, { roomCode = code } = {}) => {
+      const page = await open({ ...devices['iPhone 13'], defaultBrowserType: undefined });
+      await page.goto(`${app}?room=${roomCode}`);
       await page.getByLabel('Your name').fill(name);
       await page.getByRole('button', { name: 'Join' }).click();
       return page;
     };
-    const aboard = (page) => page.getByText("You're aboard").waitFor();
+    /** In the lobby: the first player gets the controls, everyone else gets a welcome. */
+    const aboard = (page) => page.locator('.v-lobby').waitFor();
     const step = (text) => console.log(`ok - ${text}`);
 
     await test({ app, peerPort, host, code, joinAs, aboard, shot, step, peerServer, startPeerServer });
