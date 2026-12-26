@@ -19,7 +19,11 @@ Open the **Network** address it prints (like `http://192.168.1.20:5173`) on the 
 
 The devices find each other through PeerJS's free public server, so they need internet access.
 
-To put it online, run `npm run build` and upload `dist/` to any static host with HTTPS.
+## Hosting
+
+Every push to `main` runs the tests and publishes to <https://artemisfowles.github.io/mattbox/>
+(`.github/workflows/pages.yml`). This needs **Settings → Pages → Source** set to **GitHub Actions**
+once. Pushing during a game is safe unless someone refreshes, so avoid it on game night.
 
 ## How to play
 
